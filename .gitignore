@@ -1,0 +1,43 @@
+# Ambiente e segredos
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+secrets.json
+
+# Dependências
+node_modules/
+vendor/
+.venv/
+venv/
+__pycache__/
+
+# Build
+dist/
+build/
+out/
+target/
+*.o
+*.pyc
+*.class
+
+# IDE / Editor
+.vscode/
+.idea/
+*.swp
+*~
+.settings/
+
+# SO
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Logs
+*.log
+logs/
+
+# Testes / Coverage
+coverage/
+.nyc_output/   
