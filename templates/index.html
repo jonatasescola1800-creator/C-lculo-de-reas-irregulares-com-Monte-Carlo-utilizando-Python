@@ -18,14 +18,16 @@
     </div>
     <div class="acoes-topo">
         <input type="file" id="arquivo" accept="image/*" hidden>
+        <input type="file" id="arquivo-mascara" accept="image/*" hidden>
         <button class="btn primario" id="btn-abrir">📂 Abrir imagem</button>
-        <button class="btn" id="btn-exportar">⬇️ Máscara (PNG)</button>
+        <button class="btn" id="btn-importar">📥 Importar máscara</button>
+        <button class="btn" id="btn-exportar">⬇️ Máscara</button>
+        <button class="btn" id="btn-exportar-sobre">🖼️ Sobreposição</button>
     </div>
 </header>
 
 <main class="layout">
 
-    <!-- Ferramentas -->
     <nav class="ferramentas">
         <button class="ferramenta ativo" data-modo="cor" title="Selecionar cor (C)">
             <span>🎨</span><small>Cor</small>
@@ -36,16 +38,19 @@
         <button class="ferramenta" data-modo="borracha" title="Borracha (E)">
             <span>🧽</span><small>Borracha</small>
         </button>
+        <button class="ferramenta" data-modo="laco" title="Laço (L)">
+            <span>✂️</span><small>Laço</small>
+        </button>
         <button class="ferramenta" data-modo="escala" title="Escala (S)">
             <span>📏</span><small>Escala</small>
         </button>
     </nav>
 
-    <!-- Visor -->
     <section class="central">
         <div class="barra-visor">
             <div class="grupo">
                 <button class="btn pequeno" id="btn-desfazer" title="Desfazer (Ctrl+Z)">↩️ Desfazer</button>
+                <button class="btn pequeno" id="btn-refazer" title="Refazer (Ctrl+Y)">↪️ Refazer</button>
                 <button class="btn pequeno perigo" id="btn-resetar">🗑️ Limpar</button>
             </div>
             <div class="grupo">
@@ -60,7 +65,7 @@
             <div class="vazio" id="vazio">
                 <div class="vazio-icone">🗺️</div>
                 <h2>Arraste uma imagem aqui</h2>
-                <p>ou clique em <b>Abrir imagem</b></p>
+                <p>ou clique em <b>Abrir imagem</b> (também funciona Ctrl+V)</p>
             </div>
             <div class="palco" id="palco" hidden>
                 <img id="imagem" alt="Imagem" draggable="false">
@@ -73,7 +78,6 @@
         <div class="dica" id="status"></div>
     </section>
 
-    <!-- Painel -->
     <aside class="painel">
 
         <div class="cartao">
@@ -93,11 +97,40 @@
         </div>
 
         <div class="cartao">
-            <h3>Pincel</h3>
+            <h3>Pincel e laço</h3>
             <label class="campo">
-                <span>Tamanho <b id="tamanho-valor">15</b> px</span>
+                <span>Tamanho do pincel <b id="tamanho-valor">15</b> px</span>
                 <input type="range" id="tamanho" min="1" max="150" value="15">
             </label>
+            <label class="campo">
+                <span>Laço: ao fechar</span>
+                <select id="laco-acao">
+                    <option value="pintar">Pintar a área</option>
+                    <option value="apagar">Apagar a área</option>
+                </select>
+            </label>
+        </div>
+
+        <div class="cartao">
+            <h3>Ferramentas da máscara</h3>
+            <div class="dois">
+                <label class="campo">
+                    <span>Raio (px)</span>
+                    <input type="number" id="op-raio" min="1" max="25" value="3">
+                </label>
+                <label class="campo">
+                    <span>Área mín. (px)</span>
+                    <input type="number" id="op-area" min="0" value="50">
+                </label>
+            </div>
+            <div class="grade-botoes">
+                <button class="btn pequeno" data-op="inverter">Inverter</button>
+                <button class="btn pequeno" data-op="preencher">Preencher buracos</button>
+                <button class="btn pequeno" data-op="suavizar">Suavizar</button>
+                <button class="btn pequeno" data-op="ruido">Remover ruído</button>
+                <button class="btn pequeno" data-op="expandir">Expandir</button>
+                <button class="btn pequeno" data-op="contrair">Contrair</button>
+            </div>
         </div>
 
         <div class="cartao">
@@ -115,9 +148,23 @@
         <div class="cartao">
             <h3>Escala</h3>
             <div class="linha-info"><span>Pontos</span><b id="info-escala">0/2</b></div>
+            <div class="dois">
+                <label class="campo">
+                    <span>Distância real</span>
+                    <input type="number" id="distancia" min="0" step="any" placeholder="ex.: 1000">
+                </label>
+                <label class="campo">
+                    <span>Unidade</span>
+                    <select id="unidade">
+                        <option value="km" selected>km</option>
+                        <option value="m">m</option>
+                        <option value="mi">mi</option>
+                    </select>
+                </label>
+            </div>
             <label class="campo">
-                <span>Distância real entre os pontos (km)</span>
-                <input type="number" id="distancia" min="0" step="any" placeholder="ex.: 1000">
+                <span>Área oficial (opcional, em <b class="un2">km²</b>)</span>
+                <input type="number" id="oficial" min="0" step="any" placeholder="para comparar o erro">
             </label>
             <button class="btn pequeno" id="btn-reset-escala">Redefinir pontos</button>
         </div>
@@ -126,18 +173,29 @@
             <h3>Máscara</h3>
             <div class="linha-info"><span>Pixels</span><b id="info-mascara">0 px (0%)</b></div>
             <div class="linha-info"><span>Área (pela escala)</span><b id="info-area">—</b></div>
+            <div class="linha-info"><span>Diferença p/ oficial</span><b id="info-oficial">—</b></div>
         </div>
 
         <div class="cartao">
             <h3>Simulação</h3>
             <label class="campo">
-                <span>Etapas (10³ até 10⁷ pontos)</span>
+                <span>Etapas</span>
                 <select id="etapas">
                     <option value="3">3 etapas (até 10⁵)</option>
                     <option value="4">4 etapas (até 10⁶)</option>
                     <option value="5" selected>5 etapas (até 10⁷)</option>
                 </select>
             </label>
+            <div class="dois">
+                <label class="campo">
+                    <span>Repetições</span>
+                    <input type="number" id="repeticoes" min="1" max="10" value="1">
+                </label>
+                <label class="campo">
+                    <span>Semente</span>
+                    <input type="number" id="semente" step="1" placeholder="aleatória">
+                </label>
+            </div>
             <button class="btn primario grande" id="btn-simular">▶ Simular</button>
         </div>
     </aside>

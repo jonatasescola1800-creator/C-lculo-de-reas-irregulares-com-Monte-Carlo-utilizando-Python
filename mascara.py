@@ -67,6 +67,7 @@ class Mascara:
         self.remocao = np.zeros(forma, dtype=np.uint8)
         self.mascara_total = np.zeros(forma, dtype=np.uint8)
         self.historico = []
+        self.pilha_refazer = []
 
     # ---------- estado ----------
     def estado(self):
@@ -97,33 +98,46 @@ class Mascara:
         ok, buf = cv2.imencode(".png", self.mascara_total)
         return buf.tobytes()
 
+    def sobreposicao_png(self):
+        base = self.imagem.copy()
+        m = self.mascara_total == 255
+        cor = np.array(COR_MASCARA_BGRA[:3], dtype=np.float32)
+        base[m] = (0.5 * base[m].astype(np.float32) + 0.5 * cor).astype(np.uint8)
+        contornos, _ = cv2.findContours(
+            self.mascara_total, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+        )
+        cv2.drawContours(base, contornos, -1, (255, 255, 255), 1)
+        ok, buf = cv2.imencode(".png", base)
+        return buf.tobytes()
+
     def tem_mascara(self):
         return bool(np.any(self.mascara_total == 255))
 
-    def definir_mascara_dataurl(self, url):
-        dados = base64.b64decode(url.split(",", 1)[1])
-        img = cv2.imdecode(np.frombuffer(dados, np.uint8), cv2.IMREAD_UNCHANGED)
-
-        if img is None or img.ndim < 3 or img.shape[2] < 4:
-            raise ValueError("formato inesperado")
-        if img.shape[:2] != self.mascara_total.shape:
-            raise ValueError("tamanho diferente da imagem carregada no servidor")
-
-        self.mascara_total = np.where(img[:, :, 3] > 0, 255, 0).astype(np.uint8)
-
     # ---------- histórico ----------
+    def _instantaneo(self):
+        return (list(self.cores), self.adicao.copy(), self.remocao.copy())
+
+    def _restaurar(self, estado):
+        self.cores, self.adicao, self.remocao = estado
+        self.recalcular()
+
     def salvar_estado(self):
-        self.historico.append(
-            (list(self.cores), self.adicao.copy(), self.remocao.copy())
-        )
+        self.historico.append(self._instantaneo())
         if len(self.historico) > self.limite_historico:
             self.historico.pop(0)
+        self.pilha_refazer = []
 
     def desfazer(self):
         if not self.tem_imagem() or not self.historico:
             return
-        self.cores, self.adicao, self.remocao = self.historico.pop()
-        self.recalcular()
+        self.pilha_refazer.append(self._instantaneo())
+        self._restaurar(self.historico.pop())
+
+    def refazer(self):
+        if not self.tem_imagem() or not self.pilha_refazer:
+            return
+        self.historico.append(self._instantaneo())
+        self._restaurar(self.pilha_refazer.pop())
 
     def resetar(self):
         if not self.tem_imagem():
@@ -164,6 +178,14 @@ class Mascara:
             )
         self.combinar()
 
+    def fixar(self, nova):
+        """Substitui toda a máscara por 'nova' (descarta cores e remoções)."""
+        forma = self.imagem_hsv.shape[:2]
+        self.cores = []
+        self.adicao = nova.astype(np.uint8).copy()
+        self.remocao = np.zeros(forma, dtype=np.uint8)
+        self.recalcular()
+
     def definir_tolerancia(self, h, sv):
         self.tolerancia_h = max(0, min(90, h))
         self.tolerancia_sv = max(0, min(255, sv))
@@ -190,6 +212,12 @@ class Mascara:
 
         self.recalcular()
 
+    def _aplicar_traco(self, traco, pintar):
+        alvo, outro = (self.adicao, self.remocao) if pintar else (self.remocao, self.adicao)
+        alvo[traco > 0] = 255
+        outro[traco > 0] = 0
+        self.combinar()
+
     def pincel(self, pontos, raio, pintar):
         if not pontos:
             return
@@ -204,40 +232,106 @@ class Mascara:
             if i > 0:
                 cv2.line(traco, pontos[i - 1], (x, y), 255, espessura)
 
-        alvo, outro = (self.adicao, self.remocao) if pintar else (self.remocao, self.adicao)
-        alvo[traco > 0] = 255
-        outro[traco > 0] = 0
+        self._aplicar_traco(traco, pintar)
 
-        self.combinar()
+    def poligono(self, pontos, pintar):
+        if len(pontos) < 3:
+            return
+
+        self.salvar_estado()
+
+        traco = np.zeros(self.imagem_hsv.shape[:2], dtype=np.uint8)
+        cv2.fillPoly(traco, [np.array(pontos, dtype=np.int32)], 255)
+        self._aplicar_traco(traco, pintar)
+
+    def operacao(self, acao, raio=3, area_min=50):
+        m = self.mascara_total.copy()
+
+        if acao == "inverter":
+            nova = cv2.bitwise_not(m)
+
+        elif acao == "preencher":
+            h, w = m.shape
+            pad = cv2.copyMakeBorder(m, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+            fundo = pad.copy()
+            aux = np.zeros((h + 4, w + 4), dtype=np.uint8)
+            cv2.floodFill(fundo, aux, (0, 0), 255)
+            buracos = cv2.bitwise_not(fundo)[1:-1, 1:-1]
+            nova = cv2.bitwise_or(m, buracos)
+
+        elif acao == "suavizar":
+            nova = cv2.medianBlur(m, 2 * raio + 1)
+
+        elif acao in ("expandir", "contrair"):
+            nucleo = cv2.getStructuringElement(
+                cv2.MORPH_ELLIPSE, (2 * raio + 1, 2 * raio + 1)
+            )
+            nova = cv2.dilate(m, nucleo) if acao == "expandir" else cv2.erode(m, nucleo)
+
+        elif acao == "ruido":
+            _, rotulos, stats, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+            manter = stats[:, cv2.CC_STAT_AREA] >= area_min
+            manter[0] = False
+            nova = np.where(manter[rotulos], 255, 0).astype(np.uint8)
+
+        else:
+            raise ValueError("Operação desconhecida.")
+
+        self.salvar_estado()
+        self.fixar(nova)
+
+    def importar_mascara_bytes(self, dados):
+        img = cv2.imdecode(np.frombuffer(dados, np.uint8), cv2.IMREAD_UNCHANGED)
+        if img is None:
+            raise ValueError("Arquivo de máscara inválido.")
+
+        if img.ndim == 3 and img.shape[2] == 4:
+            alfa = img[:, :, 3]
+            base = alfa if alfa.min() < 255 else cv2.cvtColor(img[:, :, :3], cv2.COLOR_BGR2GRAY)
+        elif img.ndim == 3:
+            base = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        else:
+            base = img
+
+        if base.dtype != np.uint8:
+            base = cv2.normalize(base, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+
+        altura, largura = self.mascara_total.shape
+        if base.shape != (altura, largura):
+            base = cv2.resize(base, (largura, altura), interpolation=cv2.INTER_NEAREST)
+
+        nova = np.where(base > 127, 255, 0).astype(np.uint8)
+        self.salvar_estado()
+        self.fixar(nova)
 
     # ---------- escala ----------
     @staticmethod
-    def calcular_escala(pontos, distancia_real_km):
+    def calcular_escala(pontos, distancia_real):
         (x1, y1), (x2, y2) = pontos
         distancia_pixels = np.sqrt((x2 - x1) ** 2 + (y2 - y1) ** 2)
 
         if distancia_pixels == 0:
             raise ValueError("Os dois pontos de escala são iguais.")
 
-        km_por_pixel = distancia_real_km / distancia_pixels
-        return km_por_pixel ** 2
+        unidade_por_pixel = distancia_real / distancia_pixels
+        return unidade_por_pixel ** 2
 
     # ---------- monte carlo ----------
-    def simular_monte_carlo(self, n, escala_km2):
+    def simular_monte_carlo(self, n, escala, rng, com_pontos=False):
         altura, largura = self.mascara_total.shape
 
-        x = np.random.randint(0, largura, n, dtype=np.int32)
-        y = np.random.randint(0, altura, n, dtype=np.int32)
+        x = rng.integers(0, largura, n, dtype=np.int32)
+        y = rng.integers(0, altura, n, dtype=np.int32)
 
         dentro = self.mascara_total[y, x] == 255
         k = int(np.count_nonzero(dentro))
 
-        area_total_km2 = largura * altura * escala_km2
-        p = k / n
-        area_km2 = p * area_total_km2
-        margem_km2 = 1.96 * np.sqrt(p * (1 - p) / n) * area_total_km2
+        area_total = largura * altura * escala
+        area = (k / n) * area_total
 
-        return area_km2, margem_km2, x[dentro], y[dentro], x[~dentro], y[~dentro]
+        if com_pontos:
+            return area, x[dentro], y[dentro], x[~dentro], y[~dentro]
+        return area, None, None, None, None
 
     @staticmethod
     def figura_base64(fig, dpi=100):
@@ -245,10 +339,10 @@ class Mascara:
         fig.savefig(buf, format="png", bbox_inches="tight", dpi=dpi)
         return png_base64(buf.getvalue())
 
-    def grafico_pontos(self, n, xd, yd, xf, yf, limite=12000):
+    def grafico_pontos(self, n, xd, yd, xf, yf, rng, limite=12000):
         def amostra(x, y):
             if len(x) > limite:
-                idx = np.random.choice(len(x), limite, replace=False)
+                idx = rng.choice(len(x), limite, replace=False)
                 return x[idx], y[idx]
             return x, y
 
@@ -266,33 +360,60 @@ class Mascara:
         return self.figura_base64(fig, dpi=90)
 
     def grafico_convergencia(self, simulacoes, erros):
-        fig = Figure(figsize=(7, 3.6))
+        fig = Figure(figsize=(7, 3.8))
         ax = fig.subplots()
-        ax.plot(simulacoes, erros, marker="o", color="#2b7cff")
+        ax.plot(simulacoes, erros, marker="o", color="#2b7cff", label="Erro obtido")
+
+        if erros and erros[0] > 0:
+            ref = [erros[0] * np.sqrt(simulacoes[0] / n) for n in simulacoes]
+            ax.plot(simulacoes, ref, "--", color="#888888", label="Referência 1/√N")
+
         ax.set_xscale("log")
+        if erros and min(erros) > 0:
+            ax.set_yscale("log")
         ax.set_xlabel("Número de simulações")
         ax.set_ylabel("Erro percentual (%)")
         ax.set_title("Convergência do Método de Monte Carlo")
-        ax.grid(True, alpha=0.3)
+        ax.grid(True, alpha=0.3, which="both")
+        ax.legend()
         return self.figura_base64(fig)
 
-    def simular(self, pontos, distancia_km, etapas=5, l=10):
-        escala_km2 = self.calcular_escala(pontos, distancia_km)
+    def simular(self, pontos, distancia, etapas=5, repeticoes=1, semente=None, l=10):
+        escala = self.calcular_escala(pontos, distancia)
         pixels = int(np.count_nonzero(self.mascara_total == 255))
-        area_real = pixels * escala_km2
+        area_real = pixels * escala
 
         if area_real == 0:
             raise ValueError("A máscara está vazia.")
+
+        altura, largura = self.mascara_total.shape
+        area_total = largura * altura * escala
+        rng = np.random.default_rng(semente)
 
         resultados, simulacoes, erros = [], [], []
 
         for i in range(etapas):
             n = 100 * l ** (i + 1)
+            areas = []
+            grafico = None
 
-            area_mc, margem, xd, yd, xf, yf = self.simular_monte_carlo(n, escala_km2)
+            for r in range(repeticoes):
+                area, xd, yd, xf, yf = self.simular_monte_carlo(
+                    n, escala, rng, com_pontos=(r == 0)
+                )
+                areas.append(area)
+                if r == 0:
+                    grafico = self.grafico_pontos(n, xd, yd, xf, yf, rng)
+                    del xd, yd, xf, yf
 
-            erro_abs = abs(area_mc - area_real)
+            areas = np.array(areas)
+            area_mc = float(areas.mean())
+            erro_abs = float(np.mean(np.abs(areas - area_real)))
             erro_pct = erro_abs / area_real * 100
+            desvio = float(areas.std(ddof=1)) if repeticoes > 1 else None
+
+            p = min(max(area_mc / area_total, 0.0), 1.0)
+            margem = 1.96 * np.sqrt(p * (1 - p) / n) * area_total
 
             simulacoes.append(n)
             erros.append(erro_pct)
@@ -300,17 +421,19 @@ class Mascara:
             resultados.append({
                 "indice": i + 1,
                 "n": n,
-                "area_monte_carlo": round(float(area_mc), 3),
+                "area_monte_carlo": round(area_mc, 3),
                 "margem_95": round(float(margem), 3),
+                "desvio": round(desvio, 3) if desvio is not None else None,
                 "area_real": round(float(area_real), 3),
-                "erro_absoluto": round(float(erro_abs), 3),
+                "erro_absoluto": round(erro_abs, 3),
                 "erro_percentual": round(float(erro_pct), 3),
-                "grafico": self.grafico_pontos(n, xd, yd, xf, yf),
+                "grafico": grafico,
             })
 
         return {
             "area_real": round(float(area_real), 3),
             "pixels": pixels,
+            "repeticoes": repeticoes,
             "resultados": resultados,
             "convergencia": self.grafico_convergencia(simulacoes, erros),
         }

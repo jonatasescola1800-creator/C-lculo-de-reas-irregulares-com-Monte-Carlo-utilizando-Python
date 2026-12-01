@@ -10,7 +10,9 @@ const statusEl = $("status");
 const resultados = $("resultados");
 
 const inputArquivo = $("arquivo");
+const inputArquivoMascara = $("arquivo-mascara");
 const inputDistancia = $("distancia");
+const inputOficial = $("oficial");
 const inputTamanho = $("tamanho");
 const inputOpacidade = $("opacidade");
 const inputTolH = $("tol-h");
@@ -23,11 +25,13 @@ const MENSAGENS = {
     cor: "Cor: clique na imagem para adicionar cores semelhantes à máscara.",
     pincel: "Pincel: arraste para pintar a máscara.",
     borracha: "Borracha: arraste para apagar da máscara.",
+    laco: "Laço: clique para marcar os vértices. Enter, duplo clique ou clicar no 1º ponto fecha. Esc cancela.",
     escala: "Escala: clique em dois pontos com distância real conhecida."
 };
 
 let modo = "cor";
 let pontos = [];
+let laco = [];
 let raio = parseInt(inputTamanho.value);
 let cursor = null;
 let desenhando = false;
@@ -43,6 +47,7 @@ let temImagem = false;
 
 const ehPincel = () => modo === "pincel" || modo === "borracha";
 const fmt = (v, d = 3) => Number(v).toLocaleString("pt-BR", { maximumFractionDigits: d });
+const un = () => $("unidade").value;
 
 // ---------- utilidades ----------
 function aviso(texto, tipo = "") {
@@ -77,7 +82,7 @@ function aplicarEstado(e) {
     atualizarInfo();
 }
 
-function kmPorPixel() {
+function unidadePorPixel() {
     const d = parseFloat(inputDistancia.value);
     if (pontos.length !== 2 || !d || d <= 0) return null;
     const dist = Math.hypot(pontos[1].x - pontos[0].x, pontos[1].y - pontos[0].y);
@@ -88,9 +93,19 @@ function atualizarInfo() {
     const pct = totalPx ? (pixels / totalPx) * 100 : 0;
     $("info-mascara").textContent = `${pixels.toLocaleString("pt-BR")} px (${pct.toFixed(2)}%)`;
     $("info-escala").textContent = `${pontos.length}/2`;
+    document.querySelectorAll(".un2").forEach(el => (el.textContent = un() + "²"));
 
-    const k = kmPorPixel();
-    $("info-area").textContent = k ? fmt(pixels * k * k, 2) + " km²" : "—";
+    const k = unidadePorPixel();
+    const area = k ? pixels * k * k : null;
+    $("info-area").textContent = area ? fmt(area, 2) + " " + un() + "²" : "—";
+
+    const oficial = parseFloat(inputOficial.value);
+    if (area && oficial > 0) {
+        const dif = ((area - oficial) / oficial) * 100;
+        $("info-oficial").textContent = (dif >= 0 ? "+" : "") + fmt(dif, 2) + "%";
+    } else {
+        $("info-oficial").textContent = "—";
+    }
 }
 
 // ---------- imagem / zoom ----------
@@ -162,6 +177,7 @@ function desenhar() {
 
     const f = imagem.clientWidth / imagem.naturalWidth;
 
+    // traço do pincel em andamento
     if (desenhando && traco.length > 0) {
         ctx.save();
         ctx.lineCap = "round";
@@ -176,6 +192,44 @@ function desenhar() {
         ctx.restore();
     }
 
+    // laço em andamento
+    if (modo === "laco" && laco.length > 0) {
+        const apagar = $("laco-acao").value === "apagar";
+        const cor = apagar ? "255,59,48" : "0,160,255";
+
+        ctx.save();
+        if (laco.length >= 3) {
+            ctx.beginPath();
+            ctx.moveTo(laco[0].x * f, laco[0].y * f);
+            laco.forEach(p => ctx.lineTo(p.x * f, p.y * f));
+            ctx.closePath();
+            ctx.fillStyle = `rgba(${cor},.18)`;
+            ctx.fill();
+        }
+
+        ctx.strokeStyle = `rgb(${cor})`;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(laco[0].x * f, laco[0].y * f);
+        laco.forEach(p => ctx.lineTo(p.x * f, p.y * f));
+        if (cursor) ctx.lineTo(cursor.x * f, cursor.y * f);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        laco.forEach((p, i) => {
+            ctx.fillStyle = i === 0 ? "#ffd400" : "#fff";
+            ctx.strokeStyle = `rgb(${cor})`;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(p.x * f, p.y * f, i === 0 ? 6 : 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+        });
+        ctx.restore();
+    }
+
+    // escala
     if (pontos.length === 2) {
         ctx.strokeStyle = "#ffd400";
         ctx.lineWidth = 2;
@@ -202,6 +256,7 @@ function desenhar() {
         ctx.fillText(String(i + 1), p.x * f, p.y * f + 0.5);
     });
 
+    // cursor do pincel
     if (ehPincel() && cursor && !espaco) {
         const r = Math.max(1, raio * f);
         ctx.lineWidth = 3;
@@ -225,6 +280,7 @@ function atualizarCursor() {
 // ---------- modos ----------
 function definirModo(novo) {
     modo = novo;
+    if (modo !== "laco") laco = [];
     document.querySelectorAll(".ferramenta").forEach(b => {
         b.classList.toggle("ativo", b.dataset.modo === modo);
     });
@@ -236,6 +292,19 @@ function definirModo(novo) {
 document.querySelectorAll(".ferramenta").forEach(b => {
     b.addEventListener("click", () => definirModo(b.dataset.modo));
 });
+
+// ---------- laço ----------
+function fecharLaco() {
+    if (laco.length < 3) {
+        aviso("O laço precisa de pelo menos 3 pontos.", "erro");
+        return;
+    }
+    const pts = laco.map(p => [p.x, p.y]);
+    const acao = $("laco-acao").value;
+    laco = [];
+    desenhar();
+    comAviso(enviar("/poligono", { pontos: pts, acao }).then(aplicarEstado));
+}
 
 // ---------- interação com o palco ----------
 palco.addEventListener("mousedown", e => {
@@ -302,6 +371,22 @@ palco.addEventListener("click", e => {
 
     if (modo === "cor") {
         comAviso(enviar("/cor", { x, y, contiguo: chkContiguo.checked }).then(aplicarEstado));
+
+    } else if (modo === "laco") {
+        const f = imagem.clientWidth / imagem.naturalWidth;
+
+        if (laco.length >= 3) {
+            const p0 = laco[0];
+            if (Math.hypot((p0.x - x) * f, (p0.y - y) * f) < 10) {
+                fecharLaco();
+                return;
+            }
+        }
+
+        const ult = laco[laco.length - 1];
+        if (!ult || ult.x !== x || ult.y !== y) laco.push({ x, y });
+        desenhar();
+
     } else if (modo === "escala") {
         if (pontos.length >= 2) {
             aviso("Já existem dois pontos. Use o botão direito para remover.");
@@ -310,8 +395,12 @@ palco.addEventListener("click", e => {
         pontos.push({ x, y });
         desenhar();
         atualizarInfo();
-        if (pontos.length === 2) aviso("Escala definida. Informe a distância real em km.", "ok");
+        if (pontos.length === 2) aviso("Escala definida. Informe a distância real.", "ok");
     }
+});
+
+palco.addEventListener("dblclick", () => {
+    if (modo === "laco" && laco.length >= 3) fecharLaco();
 });
 
 palco.addEventListener("contextmenu", e => {
@@ -327,7 +416,10 @@ visor.addEventListener("wheel", e => {
 
 // ---------- ações ----------
 function desfazer() {
-    if (modo === "escala") {
+    if (modo === "laco" && laco.length > 0) {
+        laco.pop();
+        desenhar();
+    } else if (modo === "escala") {
         if (pontos.length > 0) {
             pontos.pop();
             desenhar();
@@ -338,10 +430,18 @@ function desfazer() {
     }
 }
 
+function refazer() {
+    if (!temImagem || modo === "escala") return;
+    comAviso(enviar("/refazer").then(aplicarEstado));
+}
+
 $("btn-desfazer").addEventListener("click", desfazer);
+$("btn-refazer").addEventListener("click", refazer);
 
 $("btn-resetar").addEventListener("click", () => {
     if (!temImagem) return;
+    laco = [];
+    desenhar();
     comAviso(enviar("/resetar").then(aplicarEstado));
 });
 
@@ -360,12 +460,31 @@ $("btn-exportar").addEventListener("click", () => {
     window.location = "/exportar";
 });
 
+$("btn-exportar-sobre").addEventListener("click", () => {
+    if (!temImagem) return aviso("Carregue uma imagem primeiro.", "erro");
+    window.location = "/exportar-sobreposicao";
+});
+
+// ---------- ferramentas da máscara ----------
+document.querySelectorAll("[data-op]").forEach(b => {
+    b.addEventListener("click", () => {
+        if (!temImagem) return aviso("Carregue uma imagem primeiro.", "erro");
+        comAviso(enviar("/operacao", {
+            acao: b.dataset.op,
+            raio: parseInt($("op-raio").value) || 1,
+            area_min: parseInt($("op-area").value) || 0
+        }).then(aplicarEstado));
+    });
+});
+
 // ---------- sliders ----------
 inputTamanho.addEventListener("input", () => {
     raio = parseInt(inputTamanho.value);
     $("tamanho-valor").textContent = raio;
     desenhar();
 });
+
+$("laco-acao").addEventListener("change", desenhar);
 
 function aplicarOpacidade() {
     $("opacidade-valor").textContent = inputOpacidade.value;
@@ -392,8 +511,10 @@ inputTolH.addEventListener("input", enviarTolerancia);
 inputTolSV.addEventListener("input", enviarTolerancia);
 
 inputDistancia.addEventListener("input", atualizarInfo);
+inputOficial.addEventListener("input", atualizarInfo);
+$("unidade").addEventListener("change", atualizarInfo);
 
-// ---------- upload ----------
+// ---------- upload de imagem ----------
 async function enviarArquivo(arquivo) {
     if (!arquivo) return;
     if (!arquivo.type.startsWith("image/")) {
@@ -409,6 +530,7 @@ async function enviarArquivo(arquivo) {
         if (!r.ok) throw new Error(e.erro || "Falha no upload.");
 
         pontos = [];
+        laco = [];
         ultimo = null;
         resultados.hidden = true;
         resultados.innerHTML = "";
@@ -428,6 +550,32 @@ inputArquivo.addEventListener("change", () => {
     inputArquivo.value = "";
 });
 
+// ---------- importar máscara ----------
+$("btn-importar").addEventListener("click", () => {
+    if (!temImagem) return aviso("Carregue uma imagem primeiro.", "erro");
+    inputArquivoMascara.click();
+});
+
+inputArquivoMascara.addEventListener("change", async () => {
+    const arquivo = inputArquivoMascara.files[0];
+    inputArquivoMascara.value = "";
+    if (!arquivo) return;
+
+    const form = new FormData();
+    form.append("arquivo", arquivo);
+
+    try {
+        const r = await fetch("/importar-mascara", { method: "POST", body: form });
+        const e = await r.json();
+        if (!r.ok) throw new Error(e.erro || "Falha ao importar a máscara.");
+        aplicarEstado(e);
+        aviso("Máscara importada.", "ok");
+    } catch (err) {
+        aviso(err.message, "erro");
+    }
+});
+
+// ---------- arrastar e colar ----------
 ["dragenter", "dragover"].forEach(ev =>
     visor.addEventListener(ev, e => {
         e.preventDefault();
@@ -454,11 +602,29 @@ function emCampo(e) {
 }
 
 window.addEventListener("keydown", e => {
+    if (e.key === "Escape") {
+        $("lightbox").hidden = true;
+        if (laco.length) {
+            laco = [];
+            desenhar();
+        }
+        return;
+    }
+
     if (emCampo(e)) return;
 
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+    const ctrl = e.ctrlKey || e.metaKey;
+
+    if (ctrl && e.key.toLowerCase() === "z") {
         e.preventDefault();
-        desfazer();
+        if (e.shiftKey) refazer();
+        else desfazer();
+        return;
+    }
+
+    if (ctrl && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        refazer();
         return;
     }
 
@@ -472,12 +638,19 @@ window.addEventListener("keydown", e => {
         return;
     }
 
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Enter" && modo === "laco" && laco.length) {
+        e.preventDefault();
+        fecharLaco();
+        return;
+    }
+
+    if (ctrl || e.altKey) return;
 
     const k = e.key.toLowerCase();
     if (k === "c") definirModo("cor");
     else if (k === "b") definirModo("pincel");
     else if (k === "e") definirModo("borracha");
+    else if (k === "l") definirModo("laco");
     else if (k === "s") definirModo("escala");
     else if (k === "[" || k === "]") {
         const novo = Math.max(1, Math.min(150, raio + (k === "]" ? 5 : -5)));
@@ -503,8 +676,11 @@ btnSimular.addEventListener("click", async () => {
     if (pontos.length !== 2) return aviso("Defina os dois pontos de escala.", "erro");
 
     const distancia = parseFloat(inputDistancia.value);
-    if (!distancia || distancia <= 0) return aviso("Informe uma distância real válida (km).", "erro");
+    if (!distancia || distancia <= 0) return aviso("Informe uma distância real válida.", "erro");
     if (pixels === 0) return aviso("A máscara está vazia.", "erro");
+
+    const repeticoes = Math.max(1, Math.min(10, parseInt($("repeticoes").value) || 1));
+    const semente = $("semente").value;
 
     btnSimular.disabled = true;
     btnSimular.textContent = "⏳ Simulando...";
@@ -512,10 +688,14 @@ btnSimular.addEventListener("click", async () => {
     try {
         const d = await enviar("/simular", {
             pontos: pontos.map(p => [p.x, p.y]),
-            distancia_km: distancia,
+            distancia,
             etapas: parseInt($("etapas").value),
+            repeticoes,
+            semente: semente === "" ? null : parseInt(semente),
             mascara: sobreposicao.src.startsWith("data:") ? sobreposicao.src : null
         });
+        d.unidade = un();
+        d.oficial = parseFloat(inputOficial.value) || null;
         ultimo = d;
         mostrarResultados(d);
         aviso("Simulação concluída.", "ok");
@@ -529,13 +709,16 @@ btnSimular.addEventListener("click", async () => {
 });
 
 function mostrarResultados(d) {
+    const u = d.unidade + "²";
     const melhor = d.resultados[d.resultados.length - 1];
+    const rep = d.repeticoes > 1;
 
     const linhas = d.resultados.map(r => `
         <tr>
             <td>${r.n.toLocaleString("pt-BR")}</td>
             <td>${fmt(r.area_monte_carlo)}</td>
             <td>± ${fmt(r.margem_95)}</td>
+            <td>${r.desvio !== null ? fmt(r.desvio) : "—"}</td>
             <td>${fmt(r.erro_absoluto)}</td>
             <td class="${r.erro_percentual < 1 ? "bom" : ""}">${fmt(r.erro_percentual)}%</td>
         </tr>`).join("");
@@ -545,14 +728,26 @@ function mostrarResultados(d) {
             <img src="${r.grafico}" alt="Simulação ${r.indice}">
         </div>`).join("");
 
+    let extraOficial = "";
+    if (d.oficial) {
+        const e1 = ((d.area_real - d.oficial) / d.oficial) * 100;
+        const e2 = ((melhor.area_monte_carlo - d.oficial) / d.oficial) * 100;
+        const sinal = v => (v >= 0 ? "+" : "") + fmt(v, 2) + "%";
+        extraOficial = `
+            <div class="metrica"><small>Área oficial</small><b>${fmt(d.oficial)} ${u}</b></div>
+            <div class="metrica"><small>Máscara (pixels) vs oficial</small><b>${sinal(e1)}</b></div>
+            <div class="metrica"><small>Monte Carlo vs oficial</small><b>${sinal(e2)}</b></div>`;
+    }
+
     resultados.innerHTML = `
         <h2>Resultados</h2>
 
         <div class="resumo">
-            <div class="metrica"><small>Área real (por pixel)</small><b>${fmt(d.area_real)} km²</b></div>
-            <div class="metrica"><small>Melhor estimativa (N = ${melhor.n.toLocaleString("pt-BR")})</small><b>${fmt(melhor.area_monte_carlo)} km²</b></div>
+            <div class="metrica"><small>Área real (por pixel)</small><b>${fmt(d.area_real)} ${u}</b></div>
+            <div class="metrica"><small>Melhor estimativa (N = ${melhor.n.toLocaleString("pt-BR")})</small><b>${fmt(melhor.area_monte_carlo)} ${u}</b></div>
             <div class="metrica"><small>Erro da melhor estimativa</small><b>${fmt(melhor.erro_percentual)}%</b></div>
             <div class="metrica"><small>Pixels na máscara</small><b>${d.pixels.toLocaleString("pt-BR")}</b></div>
+            ${extraOficial}
         </div>
 
         <div class="tabela-wrap">
@@ -560,8 +755,9 @@ function mostrarResultados(d) {
                 <thead>
                     <tr>
                         <th>N</th>
-                        <th>Área MC (km²)</th>
+                        <th>Área MC (${u})</th>
                         <th>Margem 95%</th>
+                        <th>Desvio${rep ? ` (${d.repeticoes}×)` : ""}</th>
                         <th>Erro absoluto</th>
                         <th>Erro %</th>
                     </tr>
@@ -587,10 +783,17 @@ function mostrarResultados(d) {
 
 function baixarCSV() {
     if (!ultimo) return;
+    const u = ultimo.unidade;
 
-    const linhas = [["n", "area_monte_carlo_km2", "margem_95_km2", "area_real_km2", "erro_absoluto", "erro_percentual"]];
+    const linhas = [[
+        "n", `area_monte_carlo_${u}2`, `margem_95_${u}2`, "desvio",
+        `area_real_${u}2`, "erro_absoluto", "erro_percentual"
+    ]];
     ultimo.resultados.forEach(r => {
-        linhas.push([r.n, r.area_monte_carlo, r.margem_95, r.area_real, r.erro_absoluto, r.erro_percentual]);
+        linhas.push([
+            r.n, r.area_monte_carlo, r.margem_95, r.desvio ?? "",
+            r.area_real, r.erro_absoluto, r.erro_percentual
+        ]);
     });
 
     const csv = "\ufeff" + linhas.map(l => l.join(",")).join("\n");
@@ -610,13 +813,11 @@ resultados.addEventListener("click", e => {
     lb.hidden = false;
 });
 $("lightbox").addEventListener("click", () => ($("lightbox").hidden = true));
-window.addEventListener("keydown", e => {
-    if (e.key === "Escape") $("lightbox").hidden = true;
-});
 
 // ---------- início ----------
 (async function iniciar() {
     aplicarOpacidade();
+    atualizarInfo();
     definirModo("cor");
 
     try {

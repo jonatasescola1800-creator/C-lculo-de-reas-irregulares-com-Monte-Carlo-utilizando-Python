@@ -1,11 +1,20 @@
-from flask import Flask, jsonify, render_template, request, send_file, Response
 import io
+import base64
+import traceback
 
+import cv2
+import numpy as np
+from flask import Flask, jsonify, render_template, request, send_file, Response
+from werkzeug.exceptions import HTTPException
+
+import mascara as modulo_mascara
 from mascara import Mascara
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 30 * 1024 * 1024
 mascara = Mascara()
+
+print("mascara.py carregado de:", modulo_mascara.__file__)
 
 
 def erro(msg, codigo=400):
@@ -18,9 +27,30 @@ def exige_imagem():
     return None
 
 
-@app.errorhandler(413)
-def arquivo_grande(e):
-    return erro("Arquivo muito grande (máx. 30 MB).", 413)
+def aplicar_mascara_dataurl(url):
+    """Sincroniza a máscara do servidor com o PNG (data URL) enviado pelo navegador."""
+    dados = base64.b64decode(url.split(",", 1)[1])
+    img = cv2.imdecode(np.frombuffer(dados, np.uint8), cv2.IMREAD_UNCHANGED)
+
+    if img is None or img.ndim < 3 or img.shape[2] < 4:
+        raise ValueError("formato inesperado")
+
+    if img.shape[:2] != mascara.mascara_total.shape:
+        raise ValueError("tamanho diferente da imagem carregada no servidor")
+
+    nova = np.where(img[:, :, 3] > 0, 255, 0).astype(np.uint8)
+
+    if not np.array_equal(nova, mascara.mascara_total):
+        mascara.salvar_estado()
+        mascara.fixar(nova)
+
+
+@app.errorhandler(Exception)
+def erro_geral(e):
+    if isinstance(e, HTTPException):
+        return jsonify({"erro": e.description}), e.code
+    traceback.print_exc()
+    return jsonify({"erro": f"Erro interno: {e}"}), 500
 
 
 @app.route("/")
@@ -49,6 +79,20 @@ def upload():
         return erro("Nenhum arquivo enviado.")
     try:
         mascara.carregar_bytes(arquivo.read())
+    except ValueError as e:
+        return erro(str(e))
+    return jsonify(mascara.estado())
+
+
+@app.route("/importar-mascara", methods=["POST"])
+def importar_mascara():
+    if (r := exige_imagem()):
+        return r
+    arquivo = request.files.get("arquivo")
+    if not arquivo:
+        return erro("Nenhum arquivo enviado.")
+    try:
+        mascara.importar_mascara_bytes(arquivo.read())
     except ValueError as e:
         return erro(str(e))
     return jsonify(mascara.estado())
@@ -94,9 +138,46 @@ def pincel():
     return jsonify(mascara.estado())
 
 
+@app.route("/poligono", methods=["POST"])
+def poligono():
+    if (r := exige_imagem()):
+        return r
+    d = request.get_json() or {}
+    try:
+        pontos = [(int(p[0]), int(p[1])) for p in d["pontos"]]
+        pintar = d["acao"] == "pintar"
+    except (KeyError, TypeError, ValueError, IndexError):
+        return erro("Dados inválidos.")
+    if len(pontos) < 3:
+        return erro("O laço precisa de pelo menos 3 pontos.")
+    mascara.poligono(pontos, pintar)
+    return jsonify(mascara.estado())
+
+
+@app.route("/operacao", methods=["POST"])
+def operacao():
+    if (r := exige_imagem()):
+        return r
+    d = request.get_json() or {}
+    try:
+        acao = str(d["acao"])
+        raio = max(1, min(25, int(d.get("raio", 3))))
+        area_min = max(0, int(d.get("area_min", 50)))
+        mascara.operacao(acao, raio, area_min)
+    except (KeyError, TypeError, ValueError) as e:
+        return erro(str(e) or "Dados inválidos.")
+    return jsonify(mascara.estado())
+
+
 @app.route("/desfazer", methods=["POST"])
 def desfazer():
     mascara.desfazer()
+    return jsonify(mascara.estado())
+
+
+@app.route("/refazer", methods=["POST"])
+def refazer():
+    mascara.refazer()
     return jsonify(mascara.estado())
 
 
@@ -104,16 +185,6 @@ def desfazer():
 def resetar():
     mascara.resetar()
     return jsonify(mascara.estado())
-
-
-@app.errorhandler(Exception)
-def erro_geral(e):
-    from werkzeug.exceptions import HTTPException
-    if isinstance(e, HTTPException):
-        return jsonify({"erro": e.description}), e.code
-    import traceback
-    traceback.print_exc()
-    return jsonify({"erro": f"Erro interno: {e}"}), 500
 
 
 @app.route("/simular", methods=["POST"])
@@ -124,26 +195,29 @@ def simular():
 
     if d.get("mascara"):
         try:
-            mascara.definir_mascara_dataurl(d["mascara"])
+            aplicar_mascara_dataurl(d["mascara"])
         except Exception as e:
             return erro(f"Máscara inválida: {e}")
 
     try:
         pontos = [(int(p[0]), int(p[1])) for p in d["pontos"]]
-        distancia_km = float(d["distancia_km"])
+        distancia = float(d["distancia"])
         etapas = max(1, min(5, int(d.get("etapas", 5))))
+        repeticoes = max(1, min(10, int(d.get("repeticoes", 1))))
+        semente = d.get("semente")
+        semente = int(semente) if semente not in (None, "") else None
     except (KeyError, TypeError, ValueError, IndexError):
         return erro("Dados inválidos.")
 
     if len(pontos) != 2:
         return erro("Selecione dois pontos de escala.")
-    if distancia_km <= 0:
+    if distancia <= 0:
         return erro("A distância real deve ser maior que zero.")
     if not mascara.tem_mascara():
         return erro("A máscara está vazia no servidor. Pinte a máscara de novo.")
 
     try:
-        return jsonify(mascara.simular(pontos, distancia_km, etapas))
+        return jsonify(mascara.simular(pontos, distancia, etapas, repeticoes, semente))
     except ValueError as e:
         return erro(str(e))
 
@@ -157,6 +231,18 @@ def exportar():
         mimetype="image/png",
         as_attachment=True,
         download_name="mascara.png",
+    )
+
+
+@app.route("/exportar-sobreposicao")
+def exportar_sobreposicao():
+    if not mascara.tem_imagem():
+        return erro("Sem imagem.", 404)
+    return send_file(
+        io.BytesIO(mascara.sobreposicao_png()),
+        mimetype="image/png",
+        as_attachment=True,
+        download_name="sobreposicao.png",
     )
 
 
