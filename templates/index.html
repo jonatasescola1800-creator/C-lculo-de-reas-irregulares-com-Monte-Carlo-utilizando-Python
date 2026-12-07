@@ -4,13 +4,24 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Monte Carlo · Cálculo de Área</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
 
 <header class="topo">
     <div class="marca">
-        <span class="logo">🎲</span>
+        <svg class="logo" viewBox="0 0 40 40" aria-hidden="true">
+            <rect width="40" height="40" rx="10" fill="#1f6fff"/>
+            <path d="M9 24c2-8 7-13 14-13 5 0 8 3 8 8 0 7-6 11-13 11-5 0-8-2-9-6z" fill="#ffffff" fill-opacity=".22" stroke="#fff" stroke-width="1.5"/>
+            <circle cx="16" cy="20" r="2" fill="#fff"/>
+            <circle cx="23" cy="17" r="2" fill="#fff"/>
+            <circle cx="21" cy="25" r="2" fill="#fff"/>
+            <circle cx="30" cy="30" r="1.8" fill="#ffd166"/>
+            <circle cx="9" cy="12" r="1.8" fill="#ffd166"/>
+        </svg>
         <div>
             <h1>Monte Carlo</h1>
             <p>Estimativa de área por simulação</p>
@@ -19,39 +30,44 @@
     <div class="acoes-topo">
         <input type="file" id="arquivo" accept="image/*" hidden>
         <input type="file" id="arquivo-mascara" accept="image/*" hidden>
-        <button class="btn primario" id="btn-abrir">📂 Abrir imagem</button>
-        <button class="btn" id="btn-importar">📥 Importar máscara</button>
-        <button class="btn" id="btn-exportar">⬇️ Máscara</button>
-        <button class="btn" id="btn-exportar-sobre">🖼️ Sobreposição</button>
+        <button class="btn primario" id="btn-abrir">Abrir imagem</button>
+        <button class="btn" id="btn-importar">Importar máscara</button>
+        <button class="btn" id="btn-exportar">Exportar máscara</button>
+        <button class="btn" id="btn-exportar-sobre">Exportar sobreposição</button>
     </div>
 </header>
 
 <main class="layout">
 
-    <nav class="ferramentas">
+    <nav class="ferramentas" aria-label="Ferramentas">
         <button class="ferramenta ativo" data-modo="cor" title="Selecionar cor (C)">
-            <span>🎨</span><small>Cor</small>
+            <svg viewBox="0 0 24 24"><path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/><path d="M9.5 15a2.5 2.5 0 0 0 2.5 2.5"/></svg>
+            <small>Cor</small>
         </button>
         <button class="ferramenta" data-modo="pincel" title="Pincel (B)">
-            <span>🖌️</span><small>Pincel</small>
+            <svg viewBox="0 0 24 24"><path d="M18.5 3.5l2 2L11 15l-3-3z"/><path d="M8 12.5c-2.5 0-3.5 1.7-3.5 3.5 0 1.6-.8 2.6-1.5 3 3 1 7.5.4 7.5-3.5"/></svg>
+            <small>Pincel</small>
         </button>
         <button class="ferramenta" data-modo="borracha" title="Borracha (E)">
-            <span>🧽</span><small>Borracha</small>
+            <svg viewBox="0 0 24 24"><path d="M20 20H9l-5.5-5.5a2 2 0 0 1 0-2.8l8.2-8.2a2 2 0 0 1 2.8 0l5.5 5.5a2 2 0 0 1 0 2.8L12 20"/><path d="M7.5 9.5l7 7"/></svg>
+            <small>Borracha</small>
         </button>
         <button class="ferramenta" data-modo="laco" title="Laço (L)">
-            <span>✂️</span><small>Laço</small>
+            <svg viewBox="0 0 24 24"><ellipse cx="12" cy="9" rx="9" ry="5.5"/><path d="M8.5 13.5c-1 2.5 0 5.5 3.5 6.5"/><circle cx="12.5" cy="20" r="1"/></svg>
+            <small>Laço</small>
         </button>
         <button class="ferramenta" data-modo="escala" title="Escala (S)">
-            <span>📏</span><small>Escala</small>
+            <svg viewBox="0 0 24 24"><path d="M3 16L16 3l5 5L8 21z"/><path d="M7 12l2.5 2.5M10 9l2 2M13 6l2.5 2.5"/></svg>
+            <small>Escala</small>
         </button>
     </nav>
 
     <section class="central">
         <div class="barra-visor">
             <div class="grupo">
-                <button class="btn pequeno" id="btn-desfazer" title="Desfazer (Ctrl+Z)">↩️ Desfazer</button>
-                <button class="btn pequeno" id="btn-refazer" title="Refazer (Ctrl+Y)">↪️ Refazer</button>
-                <button class="btn pequeno perigo" id="btn-resetar">🗑️ Limpar</button>
+                <button class="btn pequeno" id="btn-desfazer" title="Desfazer (Ctrl+Z)">Desfazer</button>
+                <button class="btn pequeno" id="btn-refazer" title="Refazer (Ctrl+Y)">Refazer</button>
+                <button class="btn pequeno perigo" id="btn-resetar">Limpar máscara</button>
             </div>
             <div class="grupo">
                 <button class="btn pequeno" id="zoom-menos" title="Diminuir (-)">−</button>
@@ -63,9 +79,11 @@
 
         <div class="visor" id="visor">
             <div class="vazio" id="vazio">
-                <div class="vazio-icone">🗺️</div>
+                <div class="vazio-icone">
+                    <svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+                </div>
                 <h2>Arraste uma imagem aqui</h2>
-                <p>ou clique em <b>Abrir imagem</b> (também funciona Ctrl+V)</p>
+                <p>ou clique para abrir um arquivo. Também funciona Ctrl+V.</p>
             </div>
             <div class="palco" id="palco" hidden>
                 <img id="imagem" alt="Imagem" draggable="false">
@@ -80,6 +98,47 @@
 
     <aside class="painel">
 
+        <div class="cartao destaque">
+            <h3>Máscara</h3>
+            <div class="linha-info"><span>Pixels</span><b id="info-mascara">0 px (0%)</b></div>
+            <div class="linha-info"><span>Área</span><b id="info-area">—</b></div>
+            <div class="linha-info"><span>Escala</span><b id="info-pixel">—</b></div>
+            <div class="linha-info"><span>Diferença da área oficial</span><b id="info-oficial">—</b></div>
+        </div>
+
+        <div class="cartao">
+            <h3>Escala</h3>
+            <label class="campo">
+                <span>Como definir a escala</span>
+                <select id="modo-escala">
+                    <option value="pontos" selected>Dois pontos na imagem</option>
+                    <option value="largura">Largura total da imagem</option>
+                    <option value="altura">Altura total da imagem</option>
+                    <option value="pixel">Área de cada pixel</option>
+                </select>
+            </label>
+            <div class="linha-info" id="linha-pontos"><span>Pontos marcados</span><b id="info-escala">0/2</b></div>
+            <div class="dois">
+                <label class="campo">
+                    <span id="rotulo-distancia">Distância real</span>
+                    <input type="number" id="distancia" min="0" step="any" placeholder="ex.: 1000">
+                </label>
+                <label class="campo">
+                    <span>Unidade</span>
+                    <select id="unidade">
+                        <option value="km" selected>km</option>
+                        <option value="m">m</option>
+                        <option value="mi">mi</option>
+                    </select>
+                </label>
+            </div>
+            <label class="campo">
+                <span>Área oficial, opcional (<b class="un2">km²</b>)</span>
+                <input type="number" id="oficial" min="0" step="any" placeholder="para comparar o erro">
+            </label>
+            <button class="btn pequeno" id="btn-reset-escala">Redefinir pontos</button>
+        </div>
+
         <div class="cartao">
             <h3>Seleção por cor</h3>
             <label class="campo">
@@ -87,12 +146,12 @@
                 <input type="range" id="tol-h" min="0" max="60" value="10">
             </label>
             <label class="campo">
-                <span>Tolerância de saturação/brilho <b id="tol-sv-valor">40</b></span>
+                <span>Tolerância de saturação e brilho <b id="tol-sv-valor">40</b></span>
                 <input type="range" id="tol-sv" min="0" max="150" value="40">
             </label>
             <label class="check">
                 <input type="checkbox" id="contiguo">
-                <span>Apenas região conectada (varinha mágica)</span>
+                <span>Só a região conectada (varinha mágica)</span>
             </label>
         </div>
 
@@ -103,7 +162,7 @@
                 <input type="range" id="tamanho" min="1" max="150" value="15">
             </label>
             <label class="campo">
-                <span>Laço: ao fechar</span>
+                <span>Ao fechar o laço</span>
                 <select id="laco-acao">
                     <option value="pintar">Pintar a área</option>
                     <option value="apagar">Apagar a área</option>
@@ -112,7 +171,7 @@
         </div>
 
         <div class="cartao">
-            <h3>Ferramentas da máscara</h3>
+            <h3>Ajustes da máscara</h3>
             <div class="dois">
                 <label class="campo">
                     <span>Raio (px)</span>
@@ -145,55 +204,14 @@
             </label>
         </div>
 
-       <div class="cartao">
-            <h3>Escala</h3>
-            <label class="campo">
-                <span>Como definir a escala</span>
-                <select id="modo-escala">
-                    <option value="pontos" selected>Dois pontos na imagem</option>
-                    <option value="largura">Largura total da imagem</option>
-                    <option value="altura">Altura total da imagem</option>
-                    <option value="pixel">Área de cada pixel</option>
-                </select>
-            </label>
-            <div class="linha-info" id="linha-pontos"><span>Pontos</span><b id="info-escala">0/2</b></div>
-            <div class="dois">
-                <label class="campo">
-                    <span id="rotulo-distancia">Distância real</span>
-                    <input type="number" id="distancia" min="0" step="any" placeholder="ex.: 1000">
-                </label>
-                <label class="campo">
-                    <span>Unidade</span>
-                    <select id="unidade">
-                        <option value="km" selected>km</option>
-                        <option value="m">m</option>
-                        <option value="mi">mi</option>
-                    </select>
-                </label>
-            </div>
-            <label class="campo">
-                <span>Área oficial (opcional, em <b class="un2">km²</b>)</span>
-                <input type="number" id="oficial" min="0" step="any" placeholder="para comparar o erro">
-            </label>
-            <button class="btn pequeno" id="btn-reset-escala">Redefinir pontos</button>
-        </div>
-
-        <div class="cartao destaque">
-            <h3>Máscara</h3>
-            <div class="linha-info"><span>Pixels</span><b id="info-mascara">0 px (0%)</b></div>
-            <div class="linha-info"><span>Área (pela escala)</span><b id="info-area">—</b></div>
-            <div class="linha-info"><span>Diferença p/ oficial</span><b id="info-oficial">—</b></div>
-            <div class="linha-info"><span>Escala</span><b id="info-pixel">—</b></div>
-        </div>
-
         <div class="cartao">
             <h3>Simulação</h3>
             <label class="campo">
                 <span>Etapas</span>
                 <select id="etapas">
-                    <option value="3">3 etapas (até 10⁵)</option>
-                    <option value="4">4 etapas (até 10⁶)</option>
-                    <option value="5" selected>5 etapas (até 10⁷)</option>
+                    <option value="3">3 etapas (até 10⁵ pontos)</option>
+                    <option value="4">4 etapas (até 10⁶ pontos)</option>
+                    <option value="5" selected>5 etapas (até 10⁷ pontos)</option>
                 </select>
             </label>
             <div class="dois">
@@ -206,7 +224,7 @@
                     <input type="number" id="semente" step="1" placeholder="aleatória">
                 </label>
             </div>
-            <button class="btn primario grande" id="btn-simular">▶ Simular</button>
+            <button class="btn primario grande" id="btn-simular">Simular</button>
         </div>
     </aside>
 </main>
