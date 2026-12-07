@@ -145,12 +145,21 @@
             </label>
         </div>
 
-        <div class="cartao">
+       <div class="cartao">
             <h3>Escala</h3>
-            <div class="linha-info"><span>Pontos</span><b id="info-escala">0/2</b></div>
+            <label class="campo">
+                <span>Como definir a escala</span>
+                <select id="modo-escala">
+                    <option value="pontos" selected>Dois pontos na imagem</option>
+                    <option value="largura">Largura total da imagem</option>
+                    <option value="altura">Altura total da imagem</option>
+                    <option value="pixel">Área de cada pixel</option>
+                </select>
+            </label>
+            <div class="linha-info" id="linha-pontos"><span>Pontos</span><b id="info-escala">0/2</b></div>
             <div class="dois">
                 <label class="campo">
-                    <span>Distância real</span>
+                    <span id="rotulo-distancia">Distância real</span>
                     <input type="number" id="distancia" min="0" step="any" placeholder="ex.: 1000">
                 </label>
                 <label class="campo">
@@ -174,6 +183,7 @@
             <div class="linha-info"><span>Pixels</span><b id="info-mascara">0 px (0%)</b></div>
             <div class="linha-info"><span>Área (pela escala)</span><b id="info-area">—</b></div>
             <div class="linha-info"><span>Diferença p/ oficial</span><b id="info-oficial">—</b></div>
+            <div class="linha-info"><span>Escala</span><b id="info-pixel">—</b></div>
         </div>
 
         <div class="cartao">

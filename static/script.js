@@ -8,6 +8,7 @@ const visor = $("visor");
 const vazio = $("vazio");
 const statusEl = $("status");
 const resultados = $("resultados");
+const selModoEscala = $("modo-escala");
 
 const inputArquivo = $("arquivo");
 const inputArquivoMascara = $("arquivo-mascara");
@@ -82,12 +83,41 @@ function aplicarEstado(e) {
     atualizarInfo();
 }
 
-function unidadePorPixel() {
-    const d = parseFloat(inputDistancia.value);
-    if (pontos.length !== 2 || !d || d <= 0) return null;
-    const dist = Math.hypot(pontos[1].x - pontos[0].x, pontos[1].y - pontos[0].y);
-    return dist > 0 ? d / dist : null;
+// Retorna a área de 1 pixel em (unidade)², ou null se faltar informação
+function areaPorPixel() {
+    const v = parseFloat(inputDistancia.value);
+    if (!v || v <= 0) return null;
+
+    const m = selModoEscala.value;
+
+    if (m === "pixel") return v;
+
+    let k = null; // unidade por pixel (linear)
+    if (m === "pontos") {
+        if (pontos.length !== 2) return null;
+        const dist = Math.hypot(pontos[1].x - pontos[0].x, pontos[1].y - pontos[0].y);
+        if (dist > 0) k = v / dist;
+    } else if (temImagem) {
+        const px = m === "largura" ? imagem.naturalWidth : imagem.naturalHeight;
+        k = v / px;
+    }
+    return k ? k * k : null;
 }
+
+function atualizarEscalaUI() {
+    const m = selModoEscala.value;
+    const rotulos = {
+        pontos: "Distância real entre os pontos",
+        largura: "Largura total da imagem",
+        altura: "Altura total da imagem",
+        pixel: `Área de cada pixel (${un()}²)`
+    };
+    $("rotulo-distancia").textContent = rotulos[m];
+    $("linha-pontos").hidden = m !== "pontos";
+    $("btn-reset-escala").hidden = m !== "pontos";
+    atualizarInfo();
+}
+selModoEscala.addEventListener("change", atualizarEscalaUI);
 
 function atualizarInfo() {
     const pct = totalPx ? (pixels / totalPx) * 100 : 0;
@@ -95,9 +125,10 @@ function atualizarInfo() {
     $("info-escala").textContent = `${pontos.length}/2`;
     document.querySelectorAll(".un2").forEach(el => (el.textContent = un() + "²"));
 
-    const k = unidadePorPixel();
-    const area = k ? pixels * k * k : null;
+    const a1 = areaPorPixel();
+    const area = a1 ? pixels * a1 : null;
     $("info-area").textContent = area ? fmt(area, 2) + " " + un() + "²" : "—";
+    $("info-pixel").textContent = a1 ? `1 px = ${fmt(a1, 6)} ${un()}²` : "—";
 
     const oficial = parseFloat(inputOficial.value);
     if (area && oficial > 0) {
@@ -388,6 +419,10 @@ palco.addEventListener("click", e => {
         desenhar();
 
     } else if (modo === "escala") {
+        if (selModoEscala.value !== "pontos") {
+            aviso("Mude o modo de escala para 'Dois pontos' para usar esta ferramenta.");
+            return;
+        }
         if (pontos.length >= 2) {
             aviso("Já existem dois pontos. Use o botão direito para remover.");
             return;
@@ -512,7 +547,7 @@ inputTolSV.addEventListener("input", enviarTolerancia);
 
 inputDistancia.addEventListener("input", atualizarInfo);
 inputOficial.addEventListener("input", atualizarInfo);
-$("unidade").addEventListener("change", atualizarInfo);
+$("unidade").addEventListener("change", atualizarEscalaUI);
 
 // ---------- upload de imagem ----------
 async function enviarArquivo(arquivo) {
@@ -673,10 +708,16 @@ window.addEventListener("resize", desenhar);
 // ---------- simulação ----------
 btnSimular.addEventListener("click", async () => {
     if (!temImagem) return aviso("Carregue uma imagem primeiro.", "erro");
-    if (pontos.length !== 2) return aviso("Defina os dois pontos de escala.", "erro");
 
-    const distancia = parseFloat(inputDistancia.value);
-    if (!distancia || distancia <= 0) return aviso("Informe uma distância real válida.", "erro");
+    const areaPx = areaPorPixel();
+    if (!areaPx) {
+        return aviso(
+            selModoEscala.value === "pontos"
+                ? "Defina os dois pontos e a distância real."
+                : "Informe o valor da escala.",
+            "erro"
+        );
+    }
     if (pixels === 0) return aviso("A máscara está vazia.", "erro");
 
     const repeticoes = Math.max(1, Math.min(10, parseInt($("repeticoes").value) || 1));
@@ -687,8 +728,7 @@ btnSimular.addEventListener("click", async () => {
 
     try {
         const d = await enviar("/simular", {
-            pontos: pontos.map(p => [p.x, p.y]),
-            distancia,
+            area_por_pixel: areaPx,
             etapas: parseInt($("etapas").value),
             repeticoes,
             semente: semente === "" ? null : parseInt(semente),
@@ -817,7 +857,7 @@ $("lightbox").addEventListener("click", () => ($("lightbox").hidden = true));
 // ---------- início ----------
 (async function iniciar() {
     aplicarOpacidade();
-    atualizarInfo();
+    atualizarEscalaUI();
     definirModo("cor");
 
     try {

@@ -200,24 +200,21 @@ def simular():
             return erro(f"Máscara inválida: {e}")
 
     try:
-        pontos = [(int(p[0]), int(p[1])) for p in d["pontos"]]
-        distancia = float(d["distancia"])
+        area_por_pixel = float(d["area_por_pixel"])
         etapas = max(1, min(5, int(d.get("etapas", 5))))
         repeticoes = max(1, min(10, int(d.get("repeticoes", 1))))
         semente = d.get("semente")
         semente = int(semente) if semente not in (None, "") else None
-    except (KeyError, TypeError, ValueError, IndexError):
+    except (KeyError, TypeError, ValueError):
         return erro("Dados inválidos.")
 
-    if len(pontos) != 2:
-        return erro("Selecione dois pontos de escala.")
-    if distancia <= 0:
-        return erro("A distância real deve ser maior que zero.")
+    if not (area_por_pixel > 0) or area_por_pixel == float("inf"):
+        return erro("A escala (área por pixel) deve ser maior que zero.")
     if not mascara.tem_mascara():
         return erro("A máscara está vazia no servidor. Pinte a máscara de novo.")
 
     try:
-        return jsonify(mascara.simular(pontos, distancia, etapas, repeticoes, semente))
+        return jsonify(mascara.simular(area_por_pixel, etapas, repeticoes, semente))
     except ValueError as e:
         return erro(str(e))
 

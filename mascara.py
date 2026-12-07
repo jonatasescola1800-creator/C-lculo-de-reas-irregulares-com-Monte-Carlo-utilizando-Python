@@ -378,8 +378,8 @@ class Mascara:
         ax.legend()
         return self.figura_base64(fig)
 
-    def simular(self, pontos, distancia, etapas=5, repeticoes=1, semente=None, l=10):
-        escala = self.calcular_escala(pontos, distancia)
+    def simular(self, escala, etapas=5, repeticoes=1, semente=None, l=10):
+        # escala = área de 1 pixel na unidade escolhida (ex.: km²/pixel)
         pixels = int(np.count_nonzero(self.mascara_total == 255))
         area_real = pixels * escala
 
